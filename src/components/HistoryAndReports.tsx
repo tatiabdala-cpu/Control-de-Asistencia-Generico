@@ -27,6 +27,8 @@ import { exportDailyAttendancePDF, exportCourseHistoryMatrixPDF } from '../utils
 import { getTodayDateString } from '../utils/storage';
 import { normalizeStudentGender } from '../utils/studentSorting';
 import { StudentProfileModal } from './StudentProfileModal';
+import { CourseCascadeSelector } from './CourseCascadeSelector';
+import { useCourse } from '../context/CourseContext';
 
 interface HistoryAndReportsProps {
   courses: Course[];
@@ -54,18 +56,11 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
   onUpdateAttendance,
   config,
 }) => {
-  const [internalSelectedCourseId, setInternalSelectedCourseId] = useState<string>(
-    controlledSelectedCourseId || courses[0]?.id || ''
-  );
+  const { selectedCourse: contextSelectedCourse, selectedCategory, filteredCourses } = useCourse();
   const selectedCourseId =
     controlledSelectedCourseId !== undefined
       ? controlledSelectedCourseId
-      : internalSelectedCourseId;
-
-  const handleCourseChange = (id: string) => {
-    setInternalSelectedCourseId(id);
-    controlledOnSelectCourse?.(id);
-  };
+      : contextSelectedCourse?.id || courses[0]?.id || '';
 
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateString());
   const [tableMode, setTableMode] = useState<'daily' | 'history'>('daily');
@@ -78,7 +73,12 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
     setTimeout(() => setToastMessage(null), 5000);
   };
 
-  const selectedCourse = courses.find(c => c.id === selectedCourseId) || courses[0];
+  const selectedCourse = useMemo(() => {
+    if (selectedCategory !== 'todos') {
+      return filteredCourses.find(c => c.id === selectedCourseId) || filteredCourses[0];
+    }
+    return contextSelectedCourse || courses.find(c => c.id === selectedCourseId) || courses[0];
+  }, [contextSelectedCourse, courses, filteredCourses, selectedCategory, selectedCourseId]);
 
   const courseStudents = useMemo(() => {
     if (!selectedCourse) return [];
@@ -331,7 +331,8 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={handleDownloadMatrixXLSX}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-md active:scale-95 transition"
+            disabled={!selectedCourse}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs shadow-md active:scale-95 transition"
             title="Exportar matriz completa en Excel (.xlsx)"
           >
             <Download className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -340,7 +341,8 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
 
           <button
             onClick={handleDownloadMatrixPDF}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md active:scale-95 transition"
+            disabled={!selectedCourse}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md active:scale-95 transition"
             title="Exportar informe listo para imprimir en PDF (.pdf)"
           >
             <FileText className="w-3.5 h-3.5" />
@@ -349,35 +351,17 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
         </div>
       </div>
 
-      {/* Filters Row */}
-      <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-3.5 shadow-sm dark:shadow-md grid grid-cols-1 sm:grid-cols-2 gap-3 transition-colors">
-        {/* Course Filter */}
-        <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-            Seleccionar Curso:
-          </label>
-          <select
-            value={selectedCourse?.id || ''}
-            onChange={e => {
-              handleCourseChange(e.target.value);
-            }}
-            className="w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 cursor-pointer"
-          >
-            {courses.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.shift || 'Mañana'})
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* Filters Row (Two-Level Cascade Course Selector + Date Selector) */}
+      <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-3.5 shadow-sm dark:shadow-md space-y-3 transition-colors">
+        <CourseCascadeSelector students={students} showStudentCountSummary />
 
         {/* Date Filter */}
-        <div>
+        <div className="pt-2 border-t border-slate-200/80 dark:border-[#252c3b]">
           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
             Fecha de la Planilla:
           </label>
-          <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-2 bg-slate-50 dark:bg-[#0e1116] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-[#252c3b] focus-within:border-amber-500 transition">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-[160px] flex items-center gap-2 bg-slate-50 dark:bg-[#0e1116] px-3 py-2 rounded-xl border border-slate-300 dark:border-[#252c3b] focus-within:border-amber-500 transition">
               <Calendar className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
               <input
                 type="date"
@@ -389,13 +373,13 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
 
             <button
               onClick={() => setSelectedDate(getTodayDateString())}
-              className="text-xs px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-[#1e232e] dark:text-amber-400 font-bold dark:hover:bg-[#272e3c] border border-amber-300 dark:border-amber-500/20 transition flex-shrink-0 active:scale-95"
+              className="text-xs px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-[#1e232e] dark:text-amber-400 font-bold dark:hover:bg-[#272e3c] border border-amber-300 dark:border-amber-500/20 transition flex-shrink-0 active:scale-95"
               title="Seleccionar fecha de hoy"
             >
               Hoy
             </button>
 
-            {activeDate && (
+            {activeDate && selectedCourse && (
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <button
                   onClick={handleDownloadDayXLSX}
@@ -419,6 +403,23 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
           </div>
         </div>
       </div>
+
+      {!selectedCourse ? (
+        <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-8 text-center text-slate-500 dark:text-slate-400 shadow-sm">
+          <Users className="w-8 h-8 text-slate-400 dark:text-slate-600 mx-auto mb-2" />
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+            {courses.length === 0
+              ? 'No hay cursos registrados.'
+              : `No hay cursos asignados a "${selectedCategory}".`}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {courses.length === 0
+              ? 'Dirígete a la pestaña "Cursos" para crear uno.'
+              : 'Selecciona otra categoría/año o crea un curso nuevo en la pestaña "Cursos".'}
+          </p>
+        </div>
+      ) : (
+      <>
 
       {/* View Mode Toggle Switch */}
       <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-2.5 shadow-sm dark:shadow-md flex flex-wrap items-center justify-between gap-2.5 transition-colors">
@@ -925,6 +926,8 @@ export const HistoryAndReports: React.FC<HistoryAndReportsProps> = ({
         onUpdateAttendance={onUpdateAttendance}
         currentSelectedDate={activeDate}
       />
+      </>
+      )}
     </div>
   );
 };

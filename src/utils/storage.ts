@@ -1,4 +1,11 @@
 import { BackupData, Course, SchoolConfig, Student, AttendanceRecordMap } from '../types';
+import {
+  DEFAULT_YEAR_CATEGORIES,
+  UNASSIGNED_CATEGORY,
+  getCourseCategory,
+  inferCourseCategory,
+  sortCourseCategories,
+} from './courseCategories';
 
 const STORAGE_KEYS = {
   COURSES: 'school_courses_v3',
@@ -7,6 +14,8 @@ const STORAGE_KEYS = {
   CONFIG: 'school_config_v3',
   RESPONSIBLE: 'school_device_responsible',
   SELECTED_COURSE: 'school_selected_course_id_v1',
+  SELECTED_CATEGORY: 'school_selected_category_v1',
+  CATEGORIES: 'school_categories_v1',
 };
 
 // Legacy keys for seamless migration
@@ -33,6 +42,7 @@ export const INITIAL_COURSES: Course[] = [
   {
     id: 'course-1-1-comp',
     name: '4to A Computación',
+    yearCategory: '4to Año',
     division: 'A',
     shift: 'Mañana',
     academicYear: '2026',
@@ -42,6 +52,7 @@ export const INITIAL_COURSES: Course[] = [
   {
     id: 'course-2-2-elec',
     name: '5to B Electrónica',
+    yearCategory: '5to Año',
     division: 'B',
     shift: 'Mañana',
     academicYear: '2026',
@@ -51,6 +62,7 @@ export const INITIAL_COURSES: Course[] = [
   {
     id: 'course-3-1-mec',
     name: '6to 1ra Mecánica',
+    yearCategory: '6to Año',
     division: '1ra',
     shift: 'Tarde',
     academicYear: '2026',
@@ -103,12 +115,10 @@ export function getTodayDateString(): string {
 
 export function cleanCourseName(name: string): string {
   if (!name) return name;
-  let clean = name.trim();
+  const clean = name.trim();
   if (clean === '1° 1ra - Computación' || clean === '1ra - Computación') return '4to A Computación';
   if (clean === '2° 2da - Electrónica' || clean === '2da - Electrónica') return '5to B Electrónica';
   if (clean === '3° 1ra - Mecánica' || clean === '1ra - Mecánica') return '6to 1ra Mecánica';
-
-  clean = clean.replace(/^[0-9]+[°º\.]\s*/, '').trim();
   return clean;
 }
 
@@ -123,10 +133,14 @@ export function loadCourses(): Course[] {
       return INITIAL_COURSES;
     }
     const courses: Course[] = JSON.parse(raw);
-    const cleaned = courses.map(c => ({
-      ...c,
-      name: cleanCourseName(c.name),
-    }));
+    const cleaned = courses.map(c => {
+      const cleanedName = cleanCourseName(c.name);
+      return {
+        ...c,
+        name: cleanedName,
+        yearCategory: c.yearCategory?.trim() || inferCourseCategory(cleanedName) || inferCourseCategory(c.name),
+      };
+    });
     saveCourses(cleaned);
     return cleaned;
   } catch (err) {
@@ -154,12 +168,74 @@ export function loadSelectedCourseId(): string | null {
 
 export function saveSelectedCourseId(courseId: string): void {
   try {
-    if (courseId) {
-      localStorage.setItem(STORAGE_KEYS.SELECTED_COURSE, courseId);
-    }
+    localStorage.setItem(STORAGE_KEYS.SELECTED_COURSE, courseId || '');
   } catch (err) {
     console.error('Error saving selected course id:', err);
   }
+}
+
+export function loadSelectedCategory(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.SELECTED_CATEGORY);
+  } catch (err) {
+    console.error('Error loading selected category:', err);
+    return null;
+  }
+}
+
+export function saveSelectedCategory(category: string): void {
+  try {
+    if (category) {
+      localStorage.setItem(STORAGE_KEYS.SELECTED_CATEGORY, category);
+    }
+  } catch (err) {
+    console.error('Error saving selected category:', err);
+  }
+}
+
+export function loadCategories(existingCourses?: Course[]): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
+    if (raw === null) {
+      const courseCats = (existingCourses || [])
+        .map(getCourseCategory)
+        .filter(c => c && c !== UNASSIGNED_CATEGORY);
+      const seeded = sortCourseCategories([...DEFAULT_YEAR_CATEGORIES, ...courseCats]);
+      saveCategories(seeded);
+      return seeded;
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const valid = parsed.filter(
+        (c): c is string => typeof c === 'string' && c.trim().length > 0 && c.trim() !== UNASSIGNED_CATEGORY
+      );
+      return sortCourseCategories(valid);
+    }
+    return sortCourseCategories(DEFAULT_YEAR_CATEGORIES);
+  } catch (err) {
+    console.error('Error loading categories:', err);
+    return sortCourseCategories(DEFAULT_YEAR_CATEGORIES);
+  }
+}
+
+export function saveCategories(categories: string[]): void {
+  try {
+    const clean = sortCourseCategories(
+      categories.filter(c => typeof c === 'string' && c.trim().length > 0 && c.trim() !== UNASSIGNED_CATEGORY)
+    );
+    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(clean));
+  } catch (err) {
+    console.error('Error saving categories:', err);
+  }
+}
+
+export function resetDefaultCategories(existingCourses?: Course[]): string[] {
+  const courseCats = (existingCourses || [])
+    .map(getCourseCategory)
+    .filter(c => c && c !== UNASSIGNED_CATEGORY);
+  const restored = sortCourseCategories([...DEFAULT_YEAR_CATEGORIES, ...courseCats]);
+  saveCategories(restored);
+  return restored;
 }
 
 export function normalizeStudentsListNumbers(students: Student[]): Student[] {
@@ -333,12 +409,14 @@ export function setDeviceResponsible(name: string): void {
 export function exportBackupJSON(): string {
   const currentConfig = loadConfig();
   const instName = currentConfig.nombreInstitucion || currentConfig.institutionName || 'Escuela / Instituto';
+  const currentCourses = loadCourses();
 
   const data: BackupData = {
     version: 3,
     exportDate: new Date().toISOString(),
     institution: instName,
-    courses: loadCourses(),
+    courses: currentCourses,
+    categories: loadCategories(currentCourses),
     students: loadStudents(),
     attendance: loadAttendance(),
     config: currentConfig,
@@ -370,7 +448,27 @@ export function importBackupJSON(jsonString: string): { success: boolean; messag
       return { success: false, message: 'El formato de respaldo es incompatible (faltan cursos o alumnos).' };
     }
 
-    saveCourses(parsed.courses);
+    const normalizedCourses = parsed.courses.map(c => {
+      const cleanedName = cleanCourseName(c.name);
+      return {
+        ...c,
+        name: cleanedName,
+        yearCategory: c.yearCategory?.trim() || inferCourseCategory(cleanedName),
+      };
+    });
+
+    saveCourses(normalizedCourses);
+    if (Array.isArray(parsed.categories)) {
+      const courseCats = normalizedCourses
+        .map(getCourseCategory)
+        .filter(c => c && c !== UNASSIGNED_CATEGORY);
+      saveCategories([...parsed.categories, ...courseCats]);
+    } else {
+      const courseCats = normalizedCourses
+        .map(getCourseCategory)
+        .filter(c => c && c !== UNASSIGNED_CATEGORY);
+      saveCategories([...DEFAULT_YEAR_CATEGORIES, ...courseCats]);
+    }
     saveStudents(parsed.students);
     if (parsed.attendance && typeof parsed.attendance === 'object') {
       saveAttendance(parsed.attendance);

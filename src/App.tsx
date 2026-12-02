@@ -28,17 +28,28 @@ import {
 import {
   getTodayDateString,
   loadAttendance,
+  loadCategories,
   loadConfig,
   loadCourses,
   loadStudents,
   loadSelectedCourseId,
   saveSelectedCourseId,
+  loadSelectedCategory,
+  saveSelectedCategory,
   saveAttendance,
+  saveCategories,
   saveConfig,
   saveCourses,
   saveStudents,
+  resetDefaultCategories,
   cleanCourseName,
 } from './utils/storage';
+import {
+  UNASSIGNED_CATEGORY,
+  getCourseCategory,
+  inferCourseCategory,
+  sortCourseCategories,
+} from './utils/courseCategories';
 import { sortAndIndexStudents, getFilterByGender } from './utils/studentSorting';
 
 export default function App() {
@@ -50,6 +61,7 @@ export default function App() {
 
   // Application State
   const [courses, setCourses] = useState<Course[]>(() => loadCourses());
+  const [managedCategories, setManagedCategories] = useState<string[]>(() => loadCategories(loadCourses()));
   const [students, setStudents] = useState<Student[]>(() => loadStudents());
   const [attendance, setAttendance] = useState<AttendanceRecordMap>(() => loadAttendance());
   const [config, setConfig] = useState<SchoolConfig>(() => loadConfig());
@@ -60,6 +72,20 @@ export default function App() {
       return saved;
     }
     return loaded[0]?.id || '';
+  });
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => {
+    const loaded = loadCourses();
+    const savedCourseId = loadSelectedCourseId();
+    const activeCourse = loaded.find(c => c.id === savedCourseId) || loaded[0];
+    const savedCategory = loadSelectedCategory();
+
+    if (savedCategory === 'todos') {
+      return 'todos';
+    }
+    if (activeCourse && savedCategory === getCourseCategory(activeCourse)) {
+      return savedCategory;
+    }
+    return activeCourse ? getCourseCategory(activeCourse) : 'todos';
   });
 
   // Global Undo Action Buffer & Confirmation Modal State
@@ -102,24 +128,34 @@ export default function App() {
   // Reload all state from localStorage when backup restored or factory reset
   const reloadFromStorage = useCallback(() => {
     const freshCourses = loadCourses();
+    const freshCategories = loadCategories(freshCourses);
     const freshStudents = loadStudents();
     const freshAttendance = loadAttendance();
     const freshConfig = loadConfig();
 
     setCourses(freshCourses);
+    setManagedCategories(freshCategories);
     setStudents(freshStudents);
     setAttendance(freshAttendance);
     setConfig(freshConfig);
 
     if (freshCourses.length > 0) {
       const savedCourseId = loadSelectedCourseId();
-      if (savedCourseId && freshCourses.some(c => c.id === savedCourseId)) {
-        setSelectedCourseId(savedCourseId);
-      } else if (!freshCourses.some(c => c.id === selectedCourseId)) {
-        const fallback = freshCourses[0].id;
-        setSelectedCourseId(fallback);
-        saveSelectedCourseId(fallback);
+      let nextCourse = freshCourses.find(c => c.id === savedCourseId);
+      if (!nextCourse) {
+        nextCourse = freshCourses.find(c => c.id === selectedCourseId) || freshCourses[0];
       }
+      setSelectedCourseId(nextCourse.id);
+      saveSelectedCourseId(nextCourse.id);
+
+      const nextCat = getCourseCategory(nextCourse);
+      setSelectedCategory(nextCat);
+      saveSelectedCategory(nextCat);
+    } else {
+      setSelectedCourseId('');
+      saveSelectedCourseId('');
+      setSelectedCategory('todos');
+      saveSelectedCategory('todos');
     }
     // Clear undo history on hard reload
     setUndoStack([]);
@@ -127,42 +163,89 @@ export default function App() {
 
   // Sync Courses changes
   const handleAddCourse = (courseData: Omit<Course, 'id' | 'createdAt'>) => {
+    const cleanedName = cleanCourseName(courseData.name);
+    const resolvedCategory = courseData.yearCategory?.trim() || inferCourseCategory(cleanedName);
     const newCourse: Course = {
       ...courseData,
-      name: cleanCourseName(courseData.name),
+      name: cleanedName,
+      yearCategory: resolvedCategory,
       id: `course-${Date.now()}`,
       createdAt: new Date().toISOString(),
     };
     const prevCourses = [...courses];
+    const prevCategories = [...managedCategories];
     const prevSelectedCourseId = selectedCourseId;
+    const prevSelectedCategory = selectedCategory;
     const updated = [...courses, newCourse];
     setCourses(updated);
     saveCourses(updated);
+
+    if (
+      resolvedCategory !== UNASSIGNED_CATEGORY &&
+      !managedCategories.some(c => c.toLowerCase() === resolvedCategory.toLowerCase())
+    ) {
+      const nextCategories = sortCourseCategories([...managedCategories, resolvedCategory]);
+      setManagedCategories(nextCategories);
+      saveCategories(nextCategories);
+    }
+
     setSelectedCourseId(newCourse.id);
     saveSelectedCourseId(newCourse.id);
+
+    if (selectedCategory !== 'todos') {
+      setSelectedCategory(resolvedCategory);
+      saveSelectedCategory(resolvedCategory);
+    }
 
     pushUndo(`la creación del curso "${newCourse.name}"`, () => {
       setCourses(prevCourses);
       saveCourses(prevCourses);
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
       setSelectedCourseId(prevSelectedCourseId);
       saveSelectedCourseId(prevSelectedCourseId);
+      setSelectedCategory(prevSelectedCategory);
+      saveSelectedCategory(prevSelectedCategory);
     });
   };
 
   const handleUpdateCourse = (updatedCourse: Course) => {
     const prevCourses = [...courses];
+    const prevCategories = [...managedCategories];
+    const prevSelectedCategory = selectedCategory;
     const oldCourse = courses.find(c => c.id === updatedCourse.id);
-    const cleaned = {
+    const cleanedName = cleanCourseName(updatedCourse.name);
+    const resolvedCategory = updatedCourse.yearCategory?.trim() || inferCourseCategory(cleanedName);
+    const cleaned: Course = {
       ...updatedCourse,
-      name: cleanCourseName(updatedCourse.name),
+      name: cleanedName,
+      yearCategory: resolvedCategory,
     };
     const updated = courses.map(c => (c.id === updatedCourse.id ? cleaned : c));
     setCourses(updated);
     saveCourses(updated);
 
+    if (
+      resolvedCategory !== UNASSIGNED_CATEGORY &&
+      !managedCategories.some(c => c.toLowerCase() === resolvedCategory.toLowerCase())
+    ) {
+      const nextCategories = sortCourseCategories([...managedCategories, resolvedCategory]);
+      setManagedCategories(nextCategories);
+      saveCategories(nextCategories);
+    }
+
+    if (updatedCourse.id === selectedCourseId && selectedCategory !== 'todos') {
+      setSelectedCategory(resolvedCategory);
+      saveSelectedCategory(resolvedCategory);
+    }
+
     pushUndo(`la modificación del curso "${oldCourse?.name || updatedCourse.name}"`, () => {
       setCourses(prevCourses);
       saveCourses(prevCourses);
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
+      setSelectedCategory(prevSelectedCategory);
+      saveSelectedCategory(prevSelectedCategory);
     });
   };
 
@@ -172,6 +255,7 @@ export default function App() {
     const prevStudents = [...students];
     const prevAttendance = { ...attendance };
     const prevSelectedCourseId = selectedCourseId;
+    const prevSelectedCategory = selectedCategory;
 
     const updated = courses.filter(c => c.id !== courseId);
     setCourses(updated);
@@ -196,9 +280,23 @@ export default function App() {
     }
 
     if (selectedCourseId === courseId) {
-      const nextSelected = updated[0]?.id || '';
+      const sameCategoryNext =
+        selectedCategory !== 'todos'
+          ? updated.find(c => getCourseCategory(c) === selectedCategory)
+          : undefined;
+      const nextCourse = sameCategoryNext || updated[0];
+      const nextSelected = nextCourse?.id || '';
       setSelectedCourseId(nextSelected);
       saveSelectedCourseId(nextSelected);
+
+      if (nextCourse && selectedCategory !== 'todos' && !sameCategoryNext) {
+        const nextCat = getCourseCategory(nextCourse);
+        setSelectedCategory(nextCat);
+        saveSelectedCategory(nextCat);
+      } else if (!nextCourse) {
+        setSelectedCategory('todos');
+        saveSelectedCategory('todos');
+      }
     }
 
     pushUndo(`la eliminación del curso "${deletedCourse?.name || 'curso'}"`, () => {
@@ -210,6 +308,8 @@ export default function App() {
       saveAttendance(prevAttendance);
       setSelectedCourseId(prevSelectedCourseId);
       saveSelectedCourseId(prevSelectedCourseId);
+      setSelectedCategory(prevSelectedCategory);
+      saveSelectedCategory(prevSelectedCategory);
     });
   };
 
@@ -515,6 +615,143 @@ export default function App() {
     saveConfig(newConfig);
   };
 
+  // Managed Categories Handlers
+  const handleAddCategory = (rawName: string) => {
+    const clean = rawName.trim();
+    if (
+      !clean ||
+      clean.toLowerCase() === UNASSIGNED_CATEGORY.toLowerCase() ||
+      clean.toLowerCase() === 'todos' ||
+      managedCategories.some(c => c.toLowerCase() === clean.toLowerCase())
+    ) {
+      return;
+    }
+
+    const prevCategories = [...managedCategories];
+    const nextCategories = sortCourseCategories([...managedCategories, clean]);
+    setManagedCategories(nextCategories);
+    saveCategories(nextCategories);
+
+    pushUndo(`la creación de la categoría "${clean}"`, () => {
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
+    });
+  };
+
+  const handleRenameCategory = (oldName: string, rawNewName: string) => {
+    const newName = rawNewName.trim();
+    if (
+      !newName ||
+      newName.toLowerCase() === UNASSIGNED_CATEGORY.toLowerCase() ||
+      newName.toLowerCase() === 'todos'
+    ) {
+      return;
+    }
+    const collision = managedCategories.some(
+      c => c.toLowerCase() === newName.toLowerCase() && c.toLowerCase() !== oldName.toLowerCase()
+    );
+    if (collision) return;
+
+    const prevCategories = [...managedCategories];
+    const prevCourses = [...courses];
+    const prevSelectedCategory = selectedCategory;
+
+    const nextCategories = sortCourseCategories(
+      managedCategories.map(c => (c === oldName ? newName : c))
+    );
+    const nextCourses = courses.map(c =>
+      getCourseCategory(c) === oldName ? { ...c, yearCategory: newName } : c
+    );
+
+    setManagedCategories(nextCategories);
+    saveCategories(nextCategories);
+    setCourses(nextCourses);
+    saveCourses(nextCourses);
+
+    if (selectedCategory === oldName) {
+      setSelectedCategory(newName);
+      saveSelectedCategory(newName);
+    }
+
+    pushUndo(`el renombre de la categoría "${oldName}" a "${newName}"`, () => {
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
+      setCourses(prevCourses);
+      saveCourses(prevCourses);
+      setSelectedCategory(prevSelectedCategory);
+      saveSelectedCategory(prevSelectedCategory);
+    });
+  };
+
+  const handleDeleteCategory = (categoryName: string, reassignTo: string = UNASSIGNED_CATEGORY) => {
+    const targetCategory = reassignTo.trim() || UNASSIGNED_CATEGORY;
+    const prevCategories = [...managedCategories];
+    const prevCourses = [...courses];
+    const prevSelectedCategory = selectedCategory;
+    const prevSelectedCourseId = selectedCourseId;
+
+    const nextCategories = managedCategories.filter(
+      c => c.toLowerCase() !== categoryName.toLowerCase()
+    );
+
+    let hadAffectedCourses = false;
+    const nextCourses = courses.map(c => {
+      if (getCourseCategory(c) === categoryName) {
+        hadAffectedCourses = true;
+        return { ...c, yearCategory: targetCategory };
+      }
+      return c;
+    });
+
+    setManagedCategories(nextCategories);
+    saveCategories(nextCategories);
+
+    if (hadAffectedCourses) {
+      setCourses(nextCourses);
+      saveCourses(nextCourses);
+    }
+
+    if (selectedCategory === categoryName) {
+      if (hadAffectedCourses) {
+        setSelectedCategory(targetCategory);
+        saveSelectedCategory(targetCategory);
+      } else {
+        const fallbackCat =
+          nextCourses.length > 0
+            ? 'todos'
+            : nextCategories[0] || 'todos';
+        setSelectedCategory(fallbackCat);
+        saveSelectedCategory(fallbackCat);
+        if (fallbackCat === 'todos' && nextCourses.length > 0 && !selectedCourseId) {
+          setSelectedCourseId(nextCourses[0].id);
+          saveSelectedCourseId(nextCourses[0].id);
+        }
+      }
+    }
+
+    pushUndo(`la eliminación de la categoría "${categoryName}"`, () => {
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
+      setCourses(prevCourses);
+      saveCourses(prevCourses);
+      setSelectedCategory(prevSelectedCategory);
+      saveSelectedCategory(prevSelectedCategory);
+      setSelectedCourseId(prevSelectedCourseId);
+      saveSelectedCourseId(prevSelectedCourseId);
+    });
+  };
+
+  const handleRestoreDefaultCategories = () => {
+    const prevCategories = [...managedCategories];
+    const restored = resetDefaultCategories(courses);
+    setManagedCategories(restored);
+
+    pushUndo('la restauración de las categorías por defecto', () => {
+      setManagedCategories(prevCategories);
+      saveCategories(prevCategories);
+    });
+  };
+
   // Navigation and selection handlers with automatic security lock
   const handleTabChange = (newTab: NavTab) => {
     if (newTab !== currentTab) {
@@ -523,13 +760,43 @@ export default function App() {
     setCurrentTab(newTab);
   };
 
-  const handleSelectCourse = (courseId: string) => {
+  const handleSelectCourse = useCallback((courseId: string) => {
     if (courseId !== selectedCourseId) {
       setIsAttendanceLocked(true);
     }
     setSelectedCourseId(courseId);
     saveSelectedCourseId(courseId);
-  };
+  }, [selectedCourseId]);
+
+  const handleSelectCategory = useCallback(
+    (category: string) => {
+      setSelectedCategory(category);
+      saveSelectedCategory(category);
+
+      if (category === 'todos') {
+        if (!selectedCourseId && courses.length > 0) {
+          const firstId = courses[0].id;
+          setIsAttendanceLocked(true);
+          setSelectedCourseId(firstId);
+          saveSelectedCourseId(firstId);
+        }
+        return;
+      }
+
+      const matchingCourses = courses.filter(c => getCourseCategory(c) === category);
+      const currentStillMatches = matchingCourses.some(c => c.id === selectedCourseId);
+
+      if (!currentStillMatches) {
+        const nextCourseId = matchingCourses[0]?.id || '';
+        if (nextCourseId !== selectedCourseId) {
+          setIsAttendanceLocked(true);
+        }
+        setSelectedCourseId(nextCourseId);
+        saveSelectedCourseId(nextCourseId);
+      }
+    },
+    [courses, selectedCourseId]
+  );
 
   const handleDateChange = (date: string) => {
     if (date !== currentDate) {
@@ -543,8 +810,11 @@ export default function App() {
   return (
     <CourseProvider
       courses={courses}
+      managedCategories={managedCategories}
       selectedCourseId={selectedCourseId}
       onSelectCourse={handleSelectCourse}
+      selectedCategory={selectedCategory}
+      onSelectCategory={handleSelectCategory}
     >
       <div className="min-h-screen bg-slate-100 dark:bg-[#0e1014] text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black transition-colors">
         {/* App Splash Screen on Launch */}
@@ -629,6 +899,10 @@ export default function App() {
               onDeleteStudent={handleDeleteStudent}
               onBulkAddStudents={handleBulkAddStudents}
               onReorderStudents={handleReorderStudents}
+              onAddCategory={handleAddCategory}
+              onRenameCategory={handleRenameCategory}
+              onDeleteCategory={handleDeleteCategory}
+              onRestoreDefaultCategories={handleRestoreDefaultCategories}
             />
           )}
 
@@ -642,6 +916,11 @@ export default function App() {
               attendanceMap={attendance}
               theme={theme}
               onToggleTheme={toggleTheme}
+              managedCategories={managedCategories}
+              onAddCategory={handleAddCategory}
+              onRenameCategory={handleRenameCategory}
+              onDeleteCategory={handleDeleteCategory}
+              onRestoreDefaultCategories={handleRestoreDefaultCategories}
             />
           )}
         </main>

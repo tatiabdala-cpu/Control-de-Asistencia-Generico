@@ -26,6 +26,8 @@ import { exportDailyAttendanceXLSX } from '../utils/excel';
 import { exportDailyAttendancePDF } from '../utils/pdf';
 import { WhatsAppModal } from './WhatsAppModal';
 import { ConfirmModal } from './ConfirmModal';
+import { CourseCascadeSelector } from './CourseCascadeSelector';
+import { useCourse } from '../context/CourseContext';
 import { normalizeStudentGender } from '../utils/studentSorting';
 
 interface AttendanceViewProps {
@@ -164,9 +166,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     setIsLocked(true);
   }, [currentDate, selectedCourseId, setIsLocked]);
 
+  const { selectedCourse: contextSelectedCourse, selectedCategory, filteredCourses } = useCourse();
+
   const selectedCourse = useMemo(() => {
-    return courses.find(c => c.id === selectedCourseId) || courses[0];
-  }, [courses, selectedCourseId]);
+    if (selectedCategory !== 'todos') {
+      return filteredCourses.find(c => c.id === selectedCourseId) || filteredCourses[0];
+    }
+    return contextSelectedCourse || courses.find(c => c.id === selectedCourseId) || courses[0];
+  }, [contextSelectedCourse, courses, filteredCourses, selectedCategory, selectedCourseId]);
 
   const courseStudents = useMemo(() => {
     if (!selectedCourse) return [];
@@ -298,20 +305,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   };
 
   const handleUpdateStudentStatus = (studentId: string, status: AttendanceStatus, observation?: string) => {
+    if (!selectedCourse) return;
     if (isLocked) {
       showToast('Asistencia bloqueada por seguridad');
       return;
     }
     onUpdateAttendance(selectedCourse.id, currentDate, studentId, status, observation);
   };
-
-  if (!selectedCourse) {
-    return (
-      <div className="p-8 text-center text-slate-500 dark:text-slate-400">
-        <p>No hay cursos registrados. Dirígete a la pestaña "Cursos" para crear uno.</p>
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-4xl mx-auto px-3.5 pb-24 pt-3 space-y-3.5">
@@ -371,43 +371,26 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           </div>
         </div>
 
-        {/* Course Pills Slider */}
-        <div>
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-            <span>Seleccionar Curso:</span>
-            <span className="text-amber-600 dark:text-amber-400/90 font-medium lowercase">
-              {courseStudents.length} alumnos en lista
-            </span>
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none">
-            {courses.map(c => {
-              const isSelected = c.id === selectedCourse.id;
-              const count = students.filter(s => s.courseId === c.id && s.active).length;
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => onSelectCourse(c.id)}
-                  className={`flex-shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                    isSelected
-                      ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-amber-950/20 scale-[1.02]'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1b202a] dark:text-slate-300 dark:hover:bg-[#232936] border border-slate-200 dark:border-[#2b3342]'
-                  }`}
-                >
-                  <span>{c.name}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-semibold ${
-                      isSelected ? 'bg-black/20 text-slate-950' : 'bg-black/10 dark:bg-black/40 text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {/* Two-Level Hierarchical Course Selector (Categoría/Año -> Curso) */}
+        <CourseCascadeSelector students={students} showStudentCountSummary />
       </div>
 
+      {!selectedCourse ? (
+        <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-8 text-center text-slate-500 dark:text-slate-400 shadow-sm">
+          <Users className="w-8 h-8 text-slate-400 dark:text-slate-600 mx-auto mb-2" />
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+            {courses.length === 0
+              ? 'No hay cursos registrados.'
+              : `No hay cursos asignados a "${selectedCategory}".`}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {courses.length === 0
+              ? 'Dirígete a la pestaña "Cursos" para crear uno.'
+              : 'Selecciona otra categoría/año o crea un curso nuevo en la pestaña "Cursos".'}
+          </p>
+        </div>
+      ) : (
+      <>
       {/* Real-Time Dashboard Metrics */}
       <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-3.5 shadow-sm dark:shadow-md transition-colors">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
@@ -959,6 +942,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         onConfirm={confirmResetDay}
         onClose={() => setIsResetConfirmOpen(false)}
       />
+      </>
+      )}
     </div>
   );
 };

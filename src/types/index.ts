@@ -19,6 +19,7 @@ export interface Student {
 export interface Course {
   id: string;
   name: string; // e.g. "4to A Computación"
+  yearCategory?: string; // e.g. "4to Año", "5to Año"
   division?: string;
   shift?: 'Mañana' | 'Tarde' | 'Vespertino';
   academicYear: string; // e.g. "2026"
@@ -56,6 +57,7 @@ export interface BackupData {
   students: Student[];
   attendance: AttendanceRecordMap;
   config: SchoolConfig;
+  categories?: string[];
 }
 
 export interface DayStats {

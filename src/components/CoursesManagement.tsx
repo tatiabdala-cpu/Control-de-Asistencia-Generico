@@ -18,9 +18,19 @@ import {
   ChevronUp,
   ChevronDown,
   GripVertical,
+  Layers,
 } from 'lucide-react';
 import { Course, Student, StudentGender } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { CategoryManagerModal } from './CategoryManagerModal';
+import { CourseCascadeSelector } from './CourseCascadeSelector';
+import { useCourse } from '../context/CourseContext';
+import {
+  UNASSIGNED_CATEGORY,
+  getCourseCategory,
+  inferCourseCategory,
+  sortCourseCategories,
+} from '../utils/courseCategories';
 import {
   sortAndIndexStudents,
   getFilterByGender,
@@ -47,6 +57,10 @@ interface CoursesManagementProps {
   onDeleteStudent: (studentId: string) => void;
   onBulkAddStudents: (courseId: string, newStudents: { lastName: string; firstName: string; dni?: string; listNumber?: number; genero?: StudentGender }[]) => void;
   onReorderStudents?: (courseId: string, reorderedStudents: Student[]) => void;
+  onAddCategory?: (name: string) => void;
+  onRenameCategory?: (oldName: string, newName: string) => void;
+  onDeleteCategory?: (categoryName: string, reassignTo: string) => void;
+  onRestoreDefaultCategories?: () => void;
 }
 
 export const CoursesManagement: React.FC<CoursesManagementProps> = ({
@@ -63,6 +77,10 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
   onDeleteStudent,
   onBulkAddStudents,
   onReorderStudents,
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onRestoreDefaultCategories,
 }) => {
   const [internalSelectedCourseId, setInternalSelectedCourseId] = useState<string>(courses[0]?.id || '');
   const selectedCourseId = controlledSelectedCourseId !== undefined ? controlledSelectedCourseId : internalSelectedCourseId;
@@ -71,14 +89,24 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
     setInternalSelectedCourseId(id);
   };
 
+  const {
+    selectedCourse: contextSelectedCourse,
+    selectedCategory,
+    filteredCourses,
+    managedCategories,
+  } = useCourse();
+
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isSingleStudentModalOpen, setIsSingleStudentModalOpen] = useState(false);
   const [isCourseMenuOpen, setIsCourseMenuOpen] = useState(false);
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
 
   // Edit Course Modal state
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [editCourseName, setEditCourseName] = useState('');
+  const [editCourseCategory, setEditCourseCategory] = useState('4to Año');
+  const [editCustomCourseCategory, setEditCustomCourseCategory] = useState('');
   const [editCourseShift, setEditCourseShift] = useState<'Mañana' | 'Tarde' | 'Vespertino'>('Mañana');
   const [editCoursePreceptor, setEditCoursePreceptor] = useState('');
   const [editCourseYear, setEditCourseYear] = useState('2026');
@@ -113,6 +141,9 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
 
   // New Course Form state
   const [courseName, setCourseName] = useState('');
+  const [courseCategory, setCourseCategory] = useState('4to Año');
+  const [customCourseCategory, setCustomCourseCategory] = useState('');
+  const [isNewCourseCategoryManual, setIsNewCourseCategoryManual] = useState(false);
   const [courseShift, setCourseShift] = useState<'Mañana' | 'Tarde' | 'Vespertino'>('Mañana');
   const [coursePreceptor, setCoursePreceptor] = useState('');
   const [courseYear, setCourseYear] = useState('2026');
@@ -163,7 +194,16 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
     }
   };
 
-  const selectedCourse = courses.find(c => c.id === selectedCourseId) || courses[0];
+  const categoryFormOptions = useMemo(() => {
+    return sortCourseCategories([...managedCategories, UNASSIGNED_CATEGORY]);
+  }, [managedCategories]);
+
+  const selectedCourse = useMemo(() => {
+    if (selectedCategory !== 'todos') {
+      return filteredCourses.find(c => c.id === selectedCourseId) || filteredCourses[0];
+    }
+    return contextSelectedCourse || courses.find(c => c.id === selectedCourseId) || courses[0];
+  }, [contextSelectedCourse, courses, filteredCourses, selectedCategory, selectedCourseId]);
 
   const rawCourseStudents = useMemo(() => {
     return students.filter(s => s.courseId === selectedCourse?.id && s.active);
@@ -871,9 +911,37 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
     setEditingStudent(null);
   };
 
+  const openAddCourseModal = () => {
+    setCourseName('');
+    setCoursePreceptor('');
+    setCustomCourseCategory('');
+    const defaultFallback = managedCategories[0] || UNASSIGNED_CATEGORY;
+    if (selectedCategory && selectedCategory !== 'todos') {
+      if (categoryFormOptions.includes(selectedCategory)) {
+        setCourseCategory(selectedCategory);
+      } else {
+        setCourseCategory('__custom__');
+        setCustomCourseCategory(selectedCategory);
+      }
+      setIsNewCourseCategoryManual(true);
+    } else {
+      setCourseCategory(defaultFallback);
+      setIsNewCourseCategoryManual(false);
+    }
+    setIsAddCourseModalOpen(true);
+  };
+
   const openEditCourseModal = (c: Course) => {
     setEditingCourse(c);
     setEditCourseName(c.name);
+    const currentCat = getCourseCategory(c);
+    if (categoryFormOptions.includes(currentCat)) {
+      setEditCourseCategory(currentCat);
+      setEditCustomCourseCategory('');
+    } else {
+      setEditCourseCategory('__custom__');
+      setEditCustomCourseCategory(currentCat);
+    }
     setEditCourseShift(c.shift || 'Mañana');
     setEditCoursePreceptor(c.preceptor || '');
     setEditCourseYear(c.academicYear || '2026');
@@ -883,9 +951,15 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
     e.preventDefault();
     if (!editingCourse || !editCourseName.trim()) return;
 
+    const finalCategory =
+      editCourseCategory === '__custom__'
+        ? editCustomCourseCategory.trim() || UNASSIGNED_CATEGORY
+        : editCourseCategory || UNASSIGNED_CATEGORY;
+
     onUpdateCourse({
       ...editingCourse,
       name: editCourseName.trim(),
+      yearCategory: finalCategory,
       shift: editCourseShift,
       preceptor: editCoursePreceptor.trim() || undefined,
       academicYear: editCourseYear.trim(),
@@ -898,8 +972,14 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
     e.preventDefault();
     if (!courseName.trim()) return;
 
+    const finalCategory =
+      courseCategory === '__custom__'
+        ? customCourseCategory.trim() || UNASSIGNED_CATEGORY
+        : courseCategory || UNASSIGNED_CATEGORY;
+
     onAddCourse({
       name: courseName.trim(),
+      yearCategory: finalCategory,
       shift: courseShift,
       preceptor: coursePreceptor.trim() || undefined,
       academicYear: courseYear.trim() || '2026',
@@ -907,6 +987,8 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
 
     setCourseName('');
     setCoursePreceptor('');
+    setCustomCourseCategory('');
+    setIsNewCourseCategoryManual(false);
     setIsAddCourseModalOpen(false);
   };
 
@@ -995,189 +1077,225 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
   return (
     <div className="max-w-4xl mx-auto px-3.5 pb-24 pt-3 space-y-4">
       {/* Selected Course Student Roster */}
-      {selectedCourse ? (
+      {courses.length > 0 ? (
         <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-4 shadow-sm dark:shadow-md space-y-3.5 transition-colors">
-          {/* Section Header with action buttons */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 dark:border-[#252c3b] pb-3">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <select
-                value={selectedCourse?.id || ''}
-                onChange={e => setSelectedCourseId(e.target.value)}
-                className="text-xs font-bold bg-slate-100 dark:bg-[#1c222e] text-slate-900 dark:text-white border border-slate-300 dark:border-[#2d3647] rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-amber-500 cursor-pointer"
-              >
-                {courses.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.shift || 'Mañana'})
-                  </option>
-                ))}
-              </select>
+          {/* Two-Level Hierarchical Selector + Course Actions */}
+          <div className="space-y-3 border-b border-slate-200 dark:border-[#252c3b] pb-3">
+            <CourseCascadeSelector students={students} compact />
 
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  setIsAddCourseModalOpen(true);
-                }}
-                className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold px-2.5 py-1.5 rounded-xl shadow-xs transition"
-                title="Crear Nuevo Curso"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>Curso</span>
-              </button>
-
-              {/* Course Advanced Actions Menu (3 dots) */}
-              <div className="relative">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   onClick={e => {
                     e.stopPropagation();
-                    setIsCourseMenuOpen(!isCourseMenuOpen);
+                    openAddCourseModal();
                   }}
-                  className={`p-1.5 rounded-xl border transition active:scale-95 flex items-center justify-center ${
-                    isCourseMenuOpen
-                      ? 'bg-amber-100 border-amber-400 text-amber-900 dark:bg-amber-950/60 dark:border-amber-600 dark:text-amber-300'
-                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#1c222e] dark:hover:bg-[#252f40] border-slate-300 dark:border-[#2d3647] text-slate-700 dark:text-slate-300'
-                  }`}
-                  title="Opciones avanzadas del curso"
-                  aria-label="Opciones del curso"
+                  className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold px-2.5 py-1.5 rounded-xl shadow-xs transition"
+                  title="Crear Nuevo Curso"
                 >
-                  <MoreVertical className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Curso</span>
                 </button>
 
-                {isCourseMenuOpen && (
+                {onAddCategory && onRenameCategory && onDeleteCategory && onRestoreDefaultCategories && (
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setIsCategoryManagerOpen(true);
+                    }}
+                    className="flex items-center gap-1 text-xs bg-slate-100 hover:bg-slate-200 dark:bg-[#1c222e] dark:hover:bg-[#252f40] border border-slate-300 dark:border-[#2d3647] text-slate-700 dark:text-slate-200 font-bold px-2.5 py-1.5 rounded-xl transition active:scale-95"
+                    title="Gestionar o eliminar categorías / años"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Categorías</span>
+                  </button>
+                )}
+
+                {selectedCourse && (
                   <>
-                    <div
-                      className="fixed inset-0 z-20"
-                      onClick={() => setIsCourseMenuOpen(false)}
-                    />
-                    <div
-                      className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-[#181d26] border border-slate-200 dark:border-[#2d3647] shadow-xl py-1.5 z-30 text-xs animate-in fade-in zoom-in-95 duration-100"
-                      onClick={e => e.stopPropagation()}
-                    >
-                      <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
-                        Opciones de {selectedCourse.name}
-                      </div>
-
-                      {/* 1. Editar Nombre del Curso */}
+                    {/* Course Advanced Actions Menu (3 dots) */}
+                    <div className="relative">
                       <button
-                        onClick={() => {
-                          setIsCourseMenuOpen(false);
-                          openEditCourseModal(selectedCourse);
+                        onClick={e => {
+                          e.stopPropagation();
+                          setIsCourseMenuOpen(!isCourseMenuOpen);
                         }}
-                        className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-[#202735] text-slate-800 dark:text-slate-200 transition"
+                        className={`p-1.5 rounded-xl border transition active:scale-95 flex items-center justify-center ${
+                          isCourseMenuOpen
+                            ? 'bg-amber-100 border-amber-400 text-amber-900 dark:bg-amber-950/60 dark:border-amber-600 dark:text-amber-300'
+                            : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#1c222e] dark:hover:bg-[#252f40] border-slate-300 dark:border-[#2d3647] text-slate-700 dark:text-slate-300'
+                        }`}
+                        title="Opciones avanzadas del curso"
+                        aria-label="Opciones del curso"
                       >
-                        <Settings className="w-4 h-4 text-amber-500" />
-                        <div>
-                          <span className="font-semibold block">Editar Datos del Curso</span>
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
-                            Nombre, división, turno o preceptor
-                          </span>
-                        </div>
+                        <MoreVertical className="w-4 h-4" />
                       </button>
 
-                      {/* 3. Vaciar Nómina de Alumnos */}
-                      <button
-                        onClick={() => {
-                          setIsCourseMenuOpen(false);
-                          requestClearCourseRoster(selectedCourse);
-                        }}
-                        disabled={courseStudents.length === 0}
-                        className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 disabled:opacity-40 disabled:hover:bg-transparent transition"
-                      >
-                        <UserMinus className="w-4 h-4 text-rose-500" />
-                        <div>
-                          <span className="font-semibold block">Vaciar Nómina</span>
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
-                            Eliminar todos los alumnos ({courseStudents.length})
-                          </span>
-                        </div>
-                      </button>
+                      {isCourseMenuOpen && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setIsCourseMenuOpen(false)}
+                          />
+                          <div
+                            className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-[#181d26] border border-slate-200 dark:border-[#2d3647] shadow-xl py-1.5 z-30 text-xs animate-in fade-in zoom-in-95 duration-100"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
+                              Opciones de {selectedCourse.name}
+                            </div>
 
-                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                            {/* 1. Editar Datos del Curso */}
+                            <button
+                              onClick={() => {
+                                setIsCourseMenuOpen(false);
+                                openEditCourseModal(selectedCourse);
+                              }}
+                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-[#202735] text-slate-800 dark:text-slate-200 transition"
+                            >
+                              <Settings className="w-4 h-4 text-amber-500" />
+                              <div>
+                                <span className="font-semibold block">Editar Datos del Curso</span>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                                  Nombre, categoría/año, turno o preceptor
+                                </span>
+                              </div>
+                            </button>
 
-                      {/* 2. Eliminar Curso Seleccionado */}
-                      <button
-                        onClick={() => {
-                          setIsCourseMenuOpen(false);
-                          requestDeleteCourse(selectedCourse);
-                        }}
-                        className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-rose-100/70 dark:hover:bg-rose-900/30 text-rose-700 dark:text-rose-300 transition font-bold"
-                      >
-                        <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                        <div>
-                          <span className="block">Eliminar Curso</span>
-                          <span className="text-[10px] font-normal text-rose-600/80 dark:text-rose-400/80 block">
-                            Borra el curso y su historial
-                          </span>
-                        </div>
-                      </button>
+                            {/* 3. Vaciar Nómina de Alumnos */}
+                            <button
+                              onClick={() => {
+                                setIsCourseMenuOpen(false);
+                                requestClearCourseRoster(selectedCourse);
+                              }}
+                              disabled={courseStudents.length === 0}
+                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 disabled:opacity-40 disabled:hover:bg-transparent transition"
+                            >
+                              <UserMinus className="w-4 h-4 text-rose-500" />
+                              <div>
+                                <span className="font-semibold block">Vaciar Nómina</span>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                                  Eliminar todos los alumnos ({courseStudents.length})
+                                </span>
+                              </div>
+                            </button>
+
+                            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                            {/* 2. Eliminar Curso Seleccionado */}
+                            <button
+                              onClick={() => {
+                                setIsCourseMenuOpen(false);
+                                requestDeleteCourse(selectedCourse);
+                              }}
+                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-rose-100/70 dark:hover:bg-rose-900/30 text-rose-700 dark:text-rose-300 transition font-bold"
+                            >
+                              <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                              <div>
+                                <span className="block">Eliminar Curso</span>
+                                <span className="text-[10px] font-normal text-rose-600/80 dark:text-rose-400/80 block">
+                                  Borra el curso y su historial
+                                </span>
+                              </div>
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openEditCourseModal(selectedCourse)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[10.5px] font-bold transition"
+                      title="Clic para cambiar la categoría/año o datos del curso"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>{getCourseCategory(selectedCourse)}</span>
+                    </button>
+
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                      ({courseStudents.length} alumnos)
+                    </span>
                   </>
                 )}
               </div>
 
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                ({courseStudents.length} alumnos)
-              </span>
-            </div>
+              {selectedCourse && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {/* Toggle: Filtrar por Género (1º Varones, 2º Mujeres, 3º Indefinidos) vs Lista Unificada */}
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      toggleFiltrarPorGenero();
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition active:scale-95 shadow-xs ${
+                      filtrarPorGenero
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-900 dark:text-amber-300 hover:bg-amber-500/25'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1d232e] dark:text-slate-300 dark:hover:text-white border-slate-200 dark:border-[#2d3647]'
+                    }`}
+                    title={
+                      filtrarPorGenero
+                        ? 'Filtro por género ACTIVO: 1º Varones, 2º Mujeres, 3º Indefinidos. Clic para unificar lista.'
+                        : 'Lista unificada alfabética. Clic para agrupar por género.'
+                    }
+                  >
+                    <Users className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>{filtrarPorGenero ? 'Por Género (V/M)' : 'Lista Unificada'}</span>
+                  </button>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {/* Toggle: Filtrar por Género (1º Varones, 2º Mujeres, 3º Indefinidos) vs Lista Unificada */}
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation();
-                  toggleFiltrarPorGenero();
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition active:scale-95 shadow-xs ${
-                  filtrarPorGenero
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-900 dark:text-amber-300 hover:bg-amber-500/25'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1d232e] dark:text-slate-300 dark:hover:text-white border-slate-200 dark:border-[#2d3647]'
-                }`}
-                title={
-                  filtrarPorGenero
-                    ? 'Filtro por género ACTIVO: 1º Varones, 2º Mujeres, 3º Indefinidos. Clic para unificar lista.'
-                    : 'Lista unificada alfabética. Clic para agrupar por género.'
-                }
-              >
-                <Users className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>{filtrarPorGenero ? 'Por Género (V/M)' : 'Lista Unificada'}</span>
-              </button>
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      handleSortAlphabetically();
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1d232e] dark:text-slate-300 dark:hover:text-white border border-slate-200 dark:border-[#2d3647] text-xs font-semibold transition active:scale-95"
+                    title="Ordenar alfabéticamente y renumerar lista"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Ordenar A-Z</span>
+                  </button>
 
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  handleSortAlphabetically();
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1d232e] dark:text-slate-300 dark:hover:text-white border border-slate-200 dark:border-[#2d3647] text-xs font-semibold transition active:scale-95"
-                title="Ordenar alfabéticamente y renumerar lista"
-              >
-                <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Ordenar A-Z</span>
-              </button>
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setIsBulkModalOpen(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-[#1e2738] dark:hover:bg-[#253247] dark:text-amber-400 border border-amber-300 dark:border-amber-500/30 text-xs font-bold transition active:scale-95 shadow-xs"
+                    title="Carga masiva desde texto o Excel"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Carga Masiva</span>
+                  </button>
 
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  setIsBulkModalOpen(true);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-[#1e2738] dark:hover:bg-[#253247] dark:text-amber-400 border border-amber-300 dark:border-amber-500/30 text-xs font-bold transition active:scale-95 shadow-xs"
-                title="Carga masiva desde texto o Excel"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Carga Masiva</span>
-              </button>
-
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  setIsSingleStudentModalOpen(true);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 text-xs font-bold transition active:scale-95 shadow-sm"
-              >
-                <UserPlus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>+ Alumno</span>
-              </button>
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setIsSingleStudentModalOpen(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 text-xs font-bold transition active:scale-95 shadow-sm"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>+ Alumno</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+
+          {!selectedCourse ? (
+            <div className="py-8 text-center text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#0e1116] rounded-xl border border-slate-200 dark:border-[#212735]">
+              <Layers className="w-8 h-8 text-slate-400 dark:text-slate-600 mx-auto mb-2" />
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-300">
+                No hay cursos asignados a "{selectedCategory}".
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Haz clic en "+ Curso" para crear uno en esta categoría o selecciona otro año.
+              </p>
+            </div>
+          ) : (
+          <>
 
           {/* Reordering helper & header info */}
           {courseStudents.length > 0 && (
@@ -1404,19 +1522,36 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
               })
             )}
           </div>
+          </>
+          )}
         </div>
       ) : (
-        <div className="py-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-[#151820] rounded-2xl border border-slate-200 dark:border-[#262d3a] p-8">
-          <p className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-2">No hay cursos creados.</p>
-          <button
-            onClick={e => {
-              e.stopPropagation();
-              setIsAddCourseModalOpen(true);
-            }}
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow transition"
-          >
-            + Crear Nuevo Curso
-          </button>
+        <div className="py-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-[#151820] rounded-2xl border border-slate-200 dark:border-[#262d3a] p-8 space-y-3">
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No hay cursos creados.</p>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <button
+              onClick={e => {
+                e.stopPropagation();
+                openAddCourseModal();
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow transition"
+            >
+              + Crear Nuevo Curso
+            </button>
+            {onAddCategory && onRenameCategory && onDeleteCategory && onRestoreDefaultCategories && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  setIsCategoryManagerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1c222e] dark:hover:bg-[#252f40] border border-slate-300 dark:border-[#2d3647] text-slate-700 dark:text-slate-200 font-bold text-xs transition"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Gestionar Categorías</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1449,16 +1584,61 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
             <form onSubmit={handleSaveCourse} className="space-y-3 text-xs">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Nombre del Curso *
+                  Nombre del Curso / División *
                 </label>
                 <input
                   type="text"
                   placeholder="Ej. 4to A Computación / 2do B Electrónica"
                   value={courseName}
-                  onChange={e => setCourseName(e.target.value)}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setCourseName(val);
+                    if (!isNewCourseCategoryManual) {
+                      const inferred = inferCourseCategory(val);
+                      const matchedManaged = managedCategories.find(
+                        c => c.toLowerCase() === inferred.toLowerCase()
+                      );
+                      if (matchedManaged) {
+                        setCourseCategory(matchedManaged);
+                      } else if (!val.trim()) {
+                        setCourseCategory(managedCategories[0] || UNASSIGNED_CATEGORY);
+                      }
+                    }
+                  }}
                   required
                   className="w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                  Categoría / Año *
+                </label>
+                <select
+                  value={courseCategory}
+                  onChange={e => {
+                    setCourseCategory(e.target.value);
+                    setIsNewCourseCategoryManual(true);
+                  }}
+                  className="w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-semibold"
+                >
+                  {categoryFormOptions.map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Otra categoría personalizada...</option>
+                </select>
+                {courseCategory === '__custom__' && (
+                  <input
+                    type="text"
+                    placeholder="Ej. Ciclo Básico / Nivel Inicial / Taller"
+                    value={customCourseCategory}
+                    onChange={e => setCustomCourseCategory(e.target.value)}
+                    required
+                    className="mt-2 w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1555,7 +1735,7 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
             <form onSubmit={handleUpdateCourseSubmit} className="space-y-3 text-xs">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Nombre del Curso *
+                  Nombre del Curso / División *
                 </label>
                 <input
                   type="text"
@@ -1564,6 +1744,34 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
                   required
                   className="w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                  Categoría / Año *
+                </label>
+                <select
+                  value={editCourseCategory}
+                  onChange={e => setEditCourseCategory(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-semibold"
+                >
+                  {categoryFormOptions.map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Otra categoría personalizada...</option>
+                </select>
+                {editCourseCategory === '__custom__' && (
+                  <input
+                    type="text"
+                    placeholder="Ej. Ciclo Básico / Nivel Inicial / Taller"
+                    value={editCustomCourseCategory}
+                    onChange={e => setEditCustomCourseCategory(e.target.value)}
+                    required
+                    className="mt-2 w-full bg-slate-50 dark:bg-[#0e1116] border border-slate-300 dark:border-[#252c3b] rounded-xl px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                  />
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1631,7 +1839,7 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
       )}
 
       {/* Modal: Single Student (Add) */}
-      {isSingleStudentModalOpen && (
+      {isSingleStudentModalOpen && selectedCourse && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
           onClick={e => {
@@ -1866,7 +2074,7 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
                 >
                   {courses.map(c => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.shift || 'Mañana'})
+                      [{getCourseCategory(c)}] {c.name} ({c.shift || 'Mañana'})
                     </option>
                   ))}
                 </select>
@@ -1896,7 +2104,7 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
       )}
 
       {/* Modal: Bulk Import */}
-      {isBulkModalOpen && (
+      {isBulkModalOpen && selectedCourse && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
           onClick={e => {
@@ -2109,6 +2317,20 @@ export const CoursesManagement: React.FC<CoursesManagementProps> = ({
         onConfirm={confirmModalData.onConfirm}
         onClose={() => setConfirmModalData(prev => ({ ...prev, isOpen: false }))}
       />
+
+      {/* Category Manager Modal */}
+      {onAddCategory && onRenameCategory && onDeleteCategory && onRestoreDefaultCategories && (
+        <CategoryManagerModal
+          isOpen={isCategoryManagerOpen}
+          onClose={() => setIsCategoryManagerOpen(false)}
+          managedCategories={managedCategories}
+          courses={courses}
+          onAddCategory={onAddCategory}
+          onRenameCategory={onRenameCategory}
+          onDeleteCategory={onDeleteCategory}
+          onRestoreDefaultCategories={onRestoreDefaultCategories}
+        />
+      )}
     </div>
   );
 };

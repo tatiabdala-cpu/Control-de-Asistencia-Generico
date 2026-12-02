@@ -12,11 +12,13 @@ import {
   Phone,
   Building,
   Save,
+  Layers,
 } from 'lucide-react';
 import { Course, SchoolConfig, Student, AttendanceRecordMap } from '../types';
 import { exportBackupJSON, importBackupJSON, getDeviceResponsible, setDeviceResponsible } from '../utils/storage';
 import { ThemeMode } from '../hooks/useTheme';
 import { ConfirmModal } from './ConfirmModal';
+import { CategoryManagerModal } from './CategoryManagerModal';
 
 interface SettingsViewProps {
   config: SchoolConfig;
@@ -27,6 +29,11 @@ interface SettingsViewProps {
   attendanceMap: AttendanceRecordMap;
   theme: ThemeMode;
   onToggleTheme?: () => void;
+  managedCategories?: string[];
+  onAddCategory?: (name: string) => void;
+  onRenameCategory?: (oldName: string, newName: string) => void;
+  onDeleteCategory?: (categoryName: string, reassignTo: string) => void;
+  onRestoreDefaultCategories?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -37,6 +44,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   students,
   attendanceMap,
   theme,
+  managedCategories = [],
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onRestoreDefaultCategories,
 }) => {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [tempInstitutionName, setTempInstitutionName] = useState(
@@ -48,6 +60,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tempPhone, setTempPhone] = useState(config.defaultWhatsAppPhone || '');
   const [tempYear, setTempYear] = useState(config.academicYear || '2026');
   const [isResetDataModalOpen, setIsResetDataModalOpen] = useState(false);
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const showFeedback = (type: 'success' | 'error', message: string) => {
@@ -292,6 +305,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </p>
       </div>
 
+      {/* Course Categories Management Card */}
+      {onAddCategory && onRenameCategory && onDeleteCategory && onRestoreDefaultCategories && (
+        <div className="bg-white dark:bg-[#151820] border border-slate-200 dark:border-[#262d3a] rounded-2xl p-4 shadow-sm dark:shadow-md flex items-center justify-between gap-3 transition-colors">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center flex-shrink-0">
+              <Layers className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Categorías / Años de Cursos ({managedCategories.length})
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Edita, elimina o restaura las categorías disponibles en los selectores
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsCategoryManagerOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1b2230] dark:hover:bg-[#232c3f] border border-slate-300 dark:border-[#2e394d] text-slate-800 dark:text-slate-200 text-xs font-bold flex-shrink-0 transition active:scale-95"
+          >
+            <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            <span>Gestionar</span>
+          </button>
+        </div>
+      )}
+
       {/* Danger Zone: Factory Reset */}
       <div className="bg-rose-50/70 dark:bg-[#181416] border border-rose-200 dark:border-rose-950/60 rounded-2xl p-4 shadow-sm flex items-center justify-between transition-colors">
         <div>
@@ -323,6 +364,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onConfirm={handleExecuteResetFactory}
         onClose={() => setIsResetDataModalOpen(false)}
       />
+
+      {/* Category Manager Modal */}
+      {onAddCategory && onRenameCategory && onDeleteCategory && onRestoreDefaultCategories && (
+        <CategoryManagerModal
+          isOpen={isCategoryManagerOpen}
+          onClose={() => setIsCategoryManagerOpen(false)}
+          managedCategories={managedCategories}
+          courses={courses}
+          onAddCategory={onAddCategory}
+          onRenameCategory={onRenameCategory}
+          onDeleteCategory={onDeleteCategory}
+          onRestoreDefaultCategories={onRestoreDefaultCategories}
+        />
+      )}
     </div>
   );
 };
